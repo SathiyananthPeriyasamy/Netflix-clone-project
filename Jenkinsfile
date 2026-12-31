@@ -6,7 +6,7 @@ pipeline {
         SERVER_SSH_CREDENTIALS_ID = 'practice-sathya'
         SERVER_HOST_CREDENTIALS_ID = 'ip-netflix'
         SERVER_USER = 'sathya'
-        DEPLOY_DIR = '/opt/netflix-clone'
+        DEPLOY_DIR = '/home/sathya/netflix-clone'
         // Per-workspace known_hosts because /var/lib/jenkins/.ssh/known_hosts has Permission denied
         SSH_OPTS = "-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${WORKSPACE}/.known_hosts"
 
