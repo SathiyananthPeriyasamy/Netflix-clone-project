@@ -68,23 +68,31 @@ pipeline {
 
         stage('🔨 Build & Push Backend Image') {
             steps {
-                echo '=== Building & Pushing Backend Docker Image ==='
-                sh '''
-                    docker build -t ${BACKEND_IMAGE}:${BUILD_TAG} -t ${BACKEND_IMAGE}:latest ./backend
-                    docker push ${BACKEND_IMAGE}:${BUILD_TAG}
-                    docker push ${BACKEND_IMAGE}:latest
-                '''
+                echo '=== Building Backend Docker Image & Transferring to Server ==='
+                withCredentials([
+                    string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST'),
+                    sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
+                ]) {
+                    sh '''
+                        docker build -t ${BACKEND_IMAGE}:${BUILD_TAG} -t ${BACKEND_IMAGE}:latest ./backend
+                        docker save ${BACKEND_IMAGE}:latest | ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "docker load"
+                    '''
+                }
             }
         }
 
         stage('🎨 Build & Push Frontend Image') {
             steps {
-                echo '=== Building & Pushing Frontend Docker Image ==='
-                sh '''
-                    docker build -t ${FRONTEND_IMAGE}:${BUILD_TAG} -t ${FRONTEND_IMAGE}:latest ./frontend
-                    docker push ${FRONTEND_IMAGE}:${BUILD_TAG}
-                    docker push ${FRONTEND_IMAGE}:latest
-                '''
+                echo '=== Building Frontend Docker Image & Transferring to Server ==='
+                withCredentials([
+                    string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST'),
+                    sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
+                ]) {
+                    sh '''
+                        docker build -t ${FRONTEND_IMAGE}:${BUILD_TAG} -t ${FRONTEND_IMAGE}:latest ./frontend
+                        docker save ${FRONTEND_IMAGE}:latest | ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "docker load"
+                    '''
+                }
             }
         }
 
@@ -116,7 +124,6 @@ pipeline {
                     sh '''
                         ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "
                             cd ${DEPLOY_DIR} && \
-                            docker compose pull && \
                             docker compose up -d --force-recreate
                         "
                     '''
