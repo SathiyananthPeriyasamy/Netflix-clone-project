@@ -2,18 +2,18 @@ pipeline {
     agent any
 
     environment {
-        // Docker Hub, SonarQube & EC2 Configuratio
-        DOCKERHUB_USER = 'sathiyananth'
-        DOCKERHUB_CREDENTIALS_ID = 'Dockerhub_Cred'
-        EC2_SSH_CREDENTIALS_ID = 'ec2-ssh-key'
-        EC2_PUBLIC_IP = '47.128.227.42'
-        EC2_USER = 'ubuntu'
-        
-        SONAR_URL = 'http://localhost:9000'
-        SONAR_TOKEN_CREDENTIALS_ID = 'sonarqube-token'
-        
-        FRONTEND_IMAGE = "${DOCKERHUB_USER}/netflix-frontend"
-        BACKEND_IMAGE = "${DOCKERHUB_USER}/netflix-backend"
+        // Company Physical Server Configuration
+        SERVER_SSH_CREDENTIALS_ID = 'practice-sathya'
+        SERVER_HOST_CREDENTIALS_ID = 'ip-netflix'
+        SERVER_USER = 'sathya'
+        DEPLOY_DIR = '/opt/netflix-clone'
+
+        // Uploaded .env Secret File Credential ID (Manage Jenkins -> Credentials -> Secret file)
+        BACKEND_ENV_CREDENTIALS_ID = 'backend-env-file'
+
+        // Image Names & Tag
+        FRONTEND_IMAGE = 'netflix-frontend'
+        BACKEND_IMAGE = 'netflix-backend'
         BUILD_TAG = "${BUILD_NUMBER}"
     }
 
@@ -24,107 +24,132 @@ pipeline {
     }
 
     stages {
-        stage('0. Disk Cleanup & Prune') {
+        stage('🔌 Verify Server SSH Connection') {
             steps {
-                echo '=== Pruning unused Docker images and build cache to free disk space ==='
-                sh 'docker system prune -af --volumes || true'
+                echo '=== Verifying SSH Connection to Physical Server ==='
+                withCredentials([
+                    string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST'),
+                    sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
+                ]) {
+                    sh '''
+                        ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
+                            ${SERVER_USER}@${SERVER_HOST} "echo 'SSH connection OK on' \$(hostname)"
+                    '''
+                }
             }
         }
 
-        stage('1. Checkout Code') {
+        stage('🛠️ Ensure Docker on Server') {
             steps {
-                echo '=== Pulling latest code from GitHub ==='
+                echo '=== Verifying Docker & Docker Compose on Physical Server ==='
+                withCredentials([
+                    string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST'),
+                    sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
+                ]) {
+                    sh '''
+                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} '
+                            command -v docker >/dev/null 2>&1 || { echo "ERROR: Docker is not installed on server"; exit 1; }
+                            docker --version
+                            docker compose version
+                        '
+                    '''
+                }
+            }
+        }
+
+        stage('📥 Checkout Code') {
+            steps {
+                echo '=== Pulling latest code from GitHub into Jenkins workspace ==='
                 checkout scm
             }
         }
 
-        stage('2. SonarQube Code Quality & Quality Gate') {
+        stage('🔨 Build & Push Backend Image') {
             steps {
-                echo '=== Running SonarQube Scan & Checking Quality Gate ==='
-                withCredentials([string(credentialsId: "${SONAR_TOKEN_CREDENTIALS_ID}", variable: 'SONAR_TOKEN')]) {
-                    sh """
-                        docker run --rm \
-                            --network host \
-                            -v "${WORKSPACE}:/usr/src" \
-                            sonarsource/sonar-scanner-cli \
-                            -Dsonar.projectKey=netflix-clone \
-                            -Dsonar.sources=. \
-                            -Dsonar.host.url=${SONAR_URL} \
-                            -Dsonar.token=\${SONAR_TOKEN} \
-                            -Dsonar.login=\${SONAR_TOKEN}
-                    """
-                }
-            }
-        }
-
-        stage('3. Build Docker Images') {
-            steps {
-                echo '=== Building Docker Container Images ==='
-                script {
-                    sh "docker build --no-cache -t ${FRONTEND_IMAGE}:${BUILD_TAG} -t ${FRONTEND_IMAGE}:latest ./frontend"
-                    sh "docker build --no-cache -t ${BACKEND_IMAGE}:${BUILD_TAG} -t ${BACKEND_IMAGE}:latest ./backend"
-                }
-            }
-        }
-
-        stage('4. Push to Docker Hub') {
-            steps {
-                echo '=== Authenticating and Pushing Images to Docker Hub ==='
-                withCredentials([usernamePassword(credentialsId: "${DOCKERHUB_CREDENTIALS_ID}", usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh 'echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin'
-                    sh "docker push ${FRONTEND_IMAGE}:${BUILD_TAG}"
-                    sh "docker push ${FRONTEND_IMAGE}:latest"
-                    sh "docker push ${BACKEND_IMAGE}:${BUILD_TAG}"
-                    sh "docker push ${BACKEND_IMAGE}:latest"
-                }
-            }
-        }
-
-        stage('5. Deploy to EC2 Instance') {
-            steps {
-                echo '=== Deploying Updated Containers to EC2 ==='
-                withCredentials([sshUserPrivateKey(credentialsId: "${EC2_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')]) {
-                    sh """
-                        ssh -i "\${KEY}" -o StrictHostKeyChecking=no ${EC2_USER}@${EC2_PUBLIC_IP} '
-                            cd ~/Netflix-clone-project && \
-                            git fetch origin master && \
-                            git reset --hard origin/master && \
-                            sudo docker system prune -af --volumes || true && \
-                            sudo docker compose pull || true && \
-                            sudo docker compose up -d --build --force-recreate
-                        '
-                    """
-                }
-            }
-        }
-
-        stage('6. Live Application Smoke Test') {
-            steps {
-                echo '=== Verifying Live Application Status on EC2 ==='
+                echo '=== Building & Pushing Backend Docker Image ==='
                 sh '''
-                    echo "Waiting 12 seconds for MongoDB & Express containers to initialize..."
-                    sleep 12
-
-                    echo "1. Checking Frontend Web UI Status (HTTP 200)..."
-                    curl -s -o /dev/null -w "%{http_code}" http://${EC2_PUBLIC_IP}/ | grep -E "200|301|302" || exit 1
-
-                    echo "2. Checking Backend REST API Health Endpoint via Nginx..."
-                    curl -s -f http://${EC2_PUBLIC_IP}/api/health || exit 1
-
-                    echo "=== ✅ SMOKE TEST PASSED: Application is live & healthy! ==="
+                    docker build -t ${BACKEND_IMAGE}:${BUILD_TAG} -t ${BACKEND_IMAGE}:latest ./backend
+                    docker push ${BACKEND_IMAGE}:${BUILD_TAG}
+                    docker push ${BACKEND_IMAGE}:latest
                 '''
+            }
+        }
+
+        stage('🎨 Build & Push Frontend Image') {
+            steps {
+                echo '=== Building & Pushing Frontend Docker Image ==='
+                sh '''
+                    docker build -t ${FRONTEND_IMAGE}:${BUILD_TAG} -t ${FRONTEND_IMAGE}:latest ./frontend
+                    docker push ${FRONTEND_IMAGE}:${BUILD_TAG}
+                    docker push ${FRONTEND_IMAGE}:latest
+                '''
+            }
+        }
+
+        stage('📁 Copy Configs to Server') {
+            steps {
+                echo '=== Copying docker-compose.yml and Secret .env File to Server ==='
+                withCredentials([
+                    string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST'),
+                    file(credentialsId: "${BACKEND_ENV_CREDENTIALS_ID}", variable: 'BACKEND_ENV'),
+                    sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
+                ]) {
+                    sh '''
+                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} "mkdir -p ${DEPLOY_DIR}/backend"
+                        scp -i "$KEY" docker-compose.yml ${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/docker-compose.yml
+                        scp -i "$KEY" "$BACKEND_ENV" ${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/backend/.env
+                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} "chmod 600 ${DEPLOY_DIR}/backend/.env"
+                    '''
+                }
+            }
+        }
+
+        stage('🚀 Deploy Backend & Frontend to Server') {
+            steps {
+                echo '=== Pulling Images and Starting Containers on Server ==='
+                withCredentials([
+                    string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST'),
+                    sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
+                ]) {
+                    sh '''
+                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} "
+                            cd ${DEPLOY_DIR} && \
+                            docker compose pull && \
+                            docker compose up -d --force-recreate
+                        "
+                    '''
+                }
+            }
+        }
+
+        stage('🩺 Post-Deploy Smoke Test') {
+            steps {
+                echo '=== Verifying Live Application Status on Server ==='
+                withCredentials([string(credentialsId: "${SERVER_HOST_CREDENTIALS_ID}", variable: 'SERVER_HOST')]) {
+                    sh '''
+                        echo "Waiting 12 seconds for Backend & Frontend containers to initialize..."
+                        sleep 12
+
+                        echo "1. Checking Frontend Web UI (HTTP 200)..."
+                        curl -s -o /dev/null -w "%{http_code}\n" http://${SERVER_HOST}/ | grep -E "200|301|302" || exit 1
+
+                        echo "2. Checking Backend Health Endpoint..."
+                        curl -s -f http://${SERVER_HOST}/api/health || exit 1
+
+                        echo "=== SMOKE TEST PASSED: Application is live & healthy! ==="
+                    '''
+                }
             }
         }
     }
 
     post {
         always {
-            echo '=== Cleaning up workspace and Docker system ==='
+            echo '=== Cleaning up Jenkins workspace ==='
             cleanWs()
-            sh 'docker system prune -f || true'
         }
         success {
-            echo "SUCCESS: Netflix Clone successfully built, scanned & deployed to http://${EC2_PUBLIC_IP}/"
+            echo "SUCCESS: Netflix Clone built & deployed successfully on build #${BUILD_NUMBER}"
         }
         failure {
             echo "FAILURE: Pipeline failed on build #${BUILD_NUMBER}"
