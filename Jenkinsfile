@@ -124,7 +124,7 @@ pipeline {
                     sh '''
                         ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "
                             cd ${DEPLOY_DIR} && \
-                            docker compose up -d --force-recreate
+                            docker compose --env-file ./backend/.env up -d --force-recreate
                         "
                     '''
                 }

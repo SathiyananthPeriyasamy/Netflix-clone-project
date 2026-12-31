@@ -44,6 +44,19 @@ services:
     networks:
       - netflix-network
 
+  # ==========================================
+  # Service 3: Cloudflare Tunnel
+  # ==========================================
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: netflix-cloudflared
+    restart: always
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - frontend
+    networks:
+      - netflix-network
+
 networks:
   netflix-network:
     driver: bridge
