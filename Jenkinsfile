@@ -7,6 +7,8 @@ pipeline {
         SERVER_HOST_CREDENTIALS_ID = 'ip-netflix'
         SERVER_USER = 'sathya'
         DEPLOY_DIR = '/opt/netflix-clone'
+        // Per-workspace known_hosts because /var/lib/jenkins/.ssh/known_hosts has Permission denied
+        SSH_OPTS = "-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${WORKSPACE}/.known_hosts"
 
         // Uploaded .env Secret File Credential ID (Manage Jenkins -> Credentials -> Secret file)
         BACKEND_ENV_CREDENTIALS_ID = 'backend-env-file'
@@ -32,8 +34,8 @@ pipeline {
                     sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
                 ]) {
                     sh '''
-                        ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 \
-                            ${SERVER_USER}@${SERVER_HOST} "echo 'SSH connection OK on' \$(hostname)"
+                        ssh -i "$KEY" ${SSH_OPTS} \
+                            ${SERVER_USER}@${SERVER_HOST} 'echo "SSH connection OK on $(hostname)"'
                     '''
                 }
             }
@@ -47,7 +49,7 @@ pipeline {
                     sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
                 ]) {
                     sh '''
-                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} '
+                        ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} '
                             command -v docker >/dev/null 2>&1 || { echo "ERROR: Docker is not installed on server"; exit 1; }
                             docker --version
                             docker compose version
@@ -95,10 +97,10 @@ pipeline {
                     sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
                 ]) {
                     sh '''
-                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} "mkdir -p ${DEPLOY_DIR}/backend"
-                        scp -i "$KEY" docker-compose.yml ${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/docker-compose.yml
-                        scp -i "$KEY" "$BACKEND_ENV" ${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/backend/.env
-                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} "chmod 600 ${DEPLOY_DIR}/backend/.env"
+                        ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "mkdir -p ${DEPLOY_DIR}/backend"
+                        scp -i "$KEY" ${SSH_OPTS} docker-compose.yml ${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/docker-compose.yml
+                        scp -i "$KEY" ${SSH_OPTS} "$BACKEND_ENV" ${SERVER_USER}@${SERVER_HOST}:${DEPLOY_DIR}/backend/.env
+                        ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "chmod 600 ${DEPLOY_DIR}/backend/.env"
                     '''
                 }
             }
@@ -112,7 +114,7 @@ pipeline {
                     sshUserPrivateKey(credentialsId: "${SERVER_SSH_CREDENTIALS_ID}", keyFileVariable: 'KEY')
                 ]) {
                     sh '''
-                        ssh -i "$KEY" ${SERVER_USER}@${SERVER_HOST} "
+                        ssh -i "$KEY" ${SSH_OPTS} ${SERVER_USER}@${SERVER_HOST} "
                             cd ${DEPLOY_DIR} && \
                             docker compose pull && \
                             docker compose up -d --force-recreate
