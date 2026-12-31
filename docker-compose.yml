@@ -42,7 +42,9 @@ services:
     depends_on:
       - backend
     networks:
-      - netflix-network
+      netflix-network:
+        aliases:
+          - nginx
 
   # ==========================================
   # Service 3: Cloudflare Tunnel
